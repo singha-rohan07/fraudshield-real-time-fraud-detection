@@ -1,81 +1,243 @@
-# 🛡️ Real-Time Fraud Detection System
+# 🛡️ Real-Time Intelligent Fraud Detection System
 
-A production-ready, machine learning-powered transaction fraud-scoring microservice. Given a transaction, this API returns a risk score, a decision (`approve`, `review`, or `block`), and human-readable reason codes using an unsupervised ML model paired with real-time velocity checks.
+A machine learning-powered fraud detection microservice that scores financial transactions in real time and decides whether to **approve, review, or block** each one.
 
-## ✨ Key Features
+Built with **Python, FastAPI, Scikit-learn, PostgreSQL, Redis, and Docker**. It combines an unsupervised anomaly detection model (Isolation Forest) with real-time transaction velocity checks.
 
-- **Machine Learning Integration**: Utilizes an `Isolation Forest` model (trained on normal transactions) for robust anomaly detection on highly imbalanced fraud datasets.
-- **Real-Time Velocity Engine**: Uses **Redis** sliding-window counters to track high-frequency transactions and dynamically boost risk scores.
-- **Idempotent API**: Guarantees safe retries by caching responses in Redis and validating unique constraints in PostgreSQL, preventing duplicate processing or double-charges.
-- **Modern Microservice Architecture**: Built with **FastAPI** using domain-driven design, fully containerized via **Docker Compose**.
-- **Interactive Dashboard**: A **Streamlit** frontend for testing transactions, viewing flagged data, and monitoring API stats in real-time.
+## 🚀 Key Features
 
----
+- **ML-based anomaly detection:** Isolation Forest trained on normal transaction patterns.
+- **Real-time risk scoring:** Combines the model output and velocity signals into one risk score.
+- **Velocity monitoring:** Redis sliding-window counters flag unusually frequent transactions.
+- **Decision engine:** Returns `approve`, `review`, or `block` with human-readable reason codes.
+- **Idempotent API:** Redis caching and PostgreSQL constraints prevent duplicate processing on retries.
+- **Persistent storage:** Transactions and predictions are stored in PostgreSQL.
+- **Interactive dashboard:** Streamlit UI to submit transactions, inspect flagged ones, and view statistics.
+- **Containerized:** Docker Compose runs the API, dashboard, PostgreSQL, and Redis together.
 
-## 🏗️ Project Structure
+## 🏗️ System Architecture
 
-```text
-fraud-detection/
-├── app/                          ← FastAPI backend
-│   ├── api/v1/                   ← Endpoints (/score, /flagged, /stats)
-│   ├── core/                     ← Security, logging, and pydantic settings
-│   ├── db/                       ← SQLAlchemy & Redis configurations
-│   ├── models/                   ← PostgreSQL ORM models
-│   ├── schemas/                  ← Pydantic validation schemas
-│   ├── services/                 ← Core business logic (Scoring, Idempotency, Velocity)
-│   └── ml/                       ← ML inference and feature extraction
-├── dashboard/                    ← Streamlit UI
-├── notebooks/                    ← Exploratory Data Analysis & Model Training
-├── tests/                        ← Pytest suite
-└── docker-compose.yml            ← Multi-container orchestration (API, UI, Postgres, Redis)
+```mermaid
+flowchart TD
+    U([User / Client]) --> D[Streamlit Dashboard :8501]
+    U --> A
+    D --> A[FastAPI Backend :8000]
+
+    A --> M[Isolation Forest Model]
+    A --> R[(Redis<br/>velocity + idempotency cache)]
+    A --> P[(PostgreSQL<br/>transactions + predictions)]
+
+    M --> S[Risk Score Engine]
+    R --> S
+    S --> E{Decision Engine}
+
+    E -->|low risk| AP[✅ APPROVE]
+    E -->|needs verification| RV[⚠️ REVIEW]
+    E -->|high risk| BL[⛔ BLOCK]
 ```
 
----
+## ⚙️ How It Works
 
-## ⚙️ How it works
+### Request lifecycle
 
-1. **Ingestion**: A transaction payload arrives containing an amount, user, merchant/country, and 28 anonymized PCA features (`V1`–`V28`).
-2. **Anomaly Detection**: An **Isolation Forest** evaluates how anomalous the transaction looks compared to historically normal data.
-3. **Velocity Checks**: A **Redis sliding-window counter** tracks how many transactions this user made recently. High velocity triggers a risk penalty.
-4. **Idempotency & Persistence**: The transaction ID is checked against the database and Redis cache. If new, it is scored, cached, and safely persisted to Postgres.
-5. **Decision Engine**: Based on the final score, the API returns `approve`, `review`, or `block`, along with actionable reason codes.
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client / Dashboard
+    participant API as FastAPI
+    participant R as Redis
+    participant ML as Isolation Forest
+    participant DB as PostgreSQL
 
----
+    C->>API: POST /api/v1/score (transaction)
+    API->>R: Idempotency check (transaction ID)
+    alt Duplicate transaction
+        R-->>API: Cached result
+        API-->>C: Previous decision (no reprocessing)
+    else New transaction
+        API->>ML: Score 28 PCA features + amount
+        ML-->>API: Anomaly score
+        API->>R: Update sliding-window counter (user)
+        R-->>API: Recent transaction count
+        API->>API: Combine into risk score, pick decision + reason codes
+        API->>DB: Persist transaction + prediction
+        API->>R: Cache result
+        API-->>C: Decision + risk score + reasons
+    end
+```
 
-## 🚀 Quickstart
+### Pipeline stages
 
-### 1. Train the model
+**1. Transaction ingestion** – the API receives:
+- Transaction ID
+- User ID
+- Amount
+- Merchant
+- Country code
+- 28 anonymized PCA features (V1–V28)
+
+**2. Anomaly detection** – the Isolation Forest compares the transaction against normal behavior learned during training.
+
+**3. Velocity checks** – Redis sliding-window counters track how often a user transacts. Unusually frequent activity raises the risk score.
+
+**4. Idempotency and persistence** – transaction IDs are checked via Redis and enforced with PostgreSQL constraints so retries never create duplicates.
+
+**5. Risk scoring and decision** – the decision engine maps the final risk to an outcome:
+
+| Decision | Meaning |
+|---|---|
+| `approve` | Low risk |
+| `review` | Requires additional verification |
+| `block` | High risk |
+
+## 🛠️ Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python 3.12 | Core language |
+| FastAPI | REST API |
+| Scikit-learn | Isolation Forest anomaly detection |
+| Pandas & NumPy | Data processing |
+| PostgreSQL + SQLAlchemy | Persistent storage and ORM |
+| Redis | Caching, idempotency, velocity tracking |
+| Streamlit | Dashboard |
+| Docker & Docker Compose | Containerization and orchestration |
+| Pytest | Automated testing |
+
+## 📂 Project Structure
+
+```text
+fraud-detection-api/
+├── app/
+│   ├── api/v1/          # REST API endpoints
+│   ├── core/            # Configuration, security, logging
+│   ├── db/              # PostgreSQL and Redis connections
+│   ├── models/          # Database models
+│   ├── schemas/         # Pydantic request/response schemas
+│   ├── services/        # Business logic and risk scoring
+│   └── ml/              # ML inference and model artifacts
+├── dashboard/           # Streamlit frontend
+├── notebooks/           # EDA and model training
+├── tests/               # Automated tests
+├── docker-compose.yml
+├── Dockerfile
+├── requirements.txt
+├── .env                 # Local config (do not commit)
+└── README.md
+```
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- Python 3.12
+- Docker Desktop and Docker Compose
+- Git
+
+### 1. Clone the repository
+
+```bash
+git clone <YOUR_GITHUB_REPOSITORY_URL>
+cd fraud-detection-api
+```
+
+### 2. Configure environment variables
+
+Create a `.env` file in the project root:
+
+```env
+API_KEY=dev-secret-key
+
+POSTGRES_HOST=postgres
+POSTGRES_PORT=5432
+POSTGRES_DB=fraud_db
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=password
+
+REDIS_HOST=redis
+REDIS_PORT=6379
+REDIS_DB=0
+```
+
+> **Note:** These are local development credentials. Never use them in production or commit your `.env` file.
+
+### 3. Train the model
+
 ```bash
 cd notebooks
 jupyter notebook fraud_pipeline.ipynb
-# run all cells — saves model to app/ml/artifacts/isolation_forest.pkl
 ```
 
-### 2. Start the Stack
-Ensure you have Docker and Docker Compose installed.
+Run all cells. The trained model is saved to `app/ml/artifacts/isolation_forest.pkl`. Make sure it exists before starting the services.
+
+### 4. Start the services
+
+From the project root:
+
 ```bash
-docker-compose up --build
+docker compose up --build
+docker compose ps        # check running containers
 ```
 
-### 3. Access the Applications
-- **Interactive Dashboard**: [http://localhost:8501](http://localhost:8501)
-- **API Documentation (Swagger UI)**: [http://localhost:8000/docs](http://localhost:8000/docs)
+### 5. Access the application
 
+| Component | URL |
+|---|---|
+| Streamlit Dashboard | http://localhost:8501 |
+| FastAPI Swagger Docs | http://localhost:8000/docs |
+| API Health Check | http://localhost:8000/api/v1/health |
 
----
+## 🖥️ Dashboard
 
-## 🛠️ Tech Stack
+- **Test a Transaction:** enter details, generate sample PCA features, submit for scoring, view the result.
+- **Flagged Transactions:** browse transactions flagged by the system.
+- **Statistics:** monitor transaction statistics and system activity.
 
-- **Backend**: FastAPI, Uvicorn, Python 3.12
-- **Machine Learning**: Scikit-learn (Isolation Forest), Pandas, NumPy
-- **Database**: PostgreSQL (SQLAlchemy ORM)
-- **Cache & State**: Redis
-- **Frontend**: Streamlit
-- **DevOps**: Docker, Docker Compose, Pytest
+## 🔌 API
 
----
+Interactive docs: http://localhost:8000/docs
 
-## 📝 Notes & Future Improvements
+Main functionality:
+- Transaction scoring (`/api/v1/score`)
+- Flagged transaction retrieval
+- Transaction statistics
+- Health check (`/api/v1/health`)
 
-- `API_KEY` and database credentials in docker configurations are for local development only.
-- Designed as a portfolio piece to demonstrate real-world backend engineering concepts (Idempotency, Caching, ML integration). Production systems would require a managed retraining pipeline and drift monitoring.
+See Swagger UI for exact request parameters and response schemas.
+
+## 🧪 Testing
+
+```bash
+pytest
+```
+
+## 🔄 Stopping the Application
+
+```bash
+docker compose down     # stop
+docker compose up       # start again
+```
+
+## 🔮 Future Improvements
+
+```mermaid
+flowchart LR
+    Now[Current: REST scoring<br/>+ Isolation Forest] --> K[Kafka streaming ingestion]
+    Now --> V[Model retraining<br/>+ versioning]
+    V --> Mon[Performance monitoring<br/>+ drift detection]
+    Now --> Ens[Ensemble models]
+    Now --> Auth[Auth + RBAC]
+    Now --> Obs[Centralized logging<br/>+ monitoring]
+```
+
+## 🎯 Project Objective
+
+Demonstrates machine learning and backend engineering applied to financial fraud detection:
+
+- Unsupervised learning and anomaly detection
+- REST API design and microservice architecture
+- Redis-based caching and real-time velocity monitoring
+- Database persistence and idempotent, reliable APIs
+- Docker-based deployment
+
+**Built to explore intelligent fraud detection and scalable backend system design.**
